@@ -11,8 +11,8 @@ Coinbase and Kraken (trades). The experiment had three phases:
         \NoisyMinutes{} minutes during which the test suite and a storage benchmark ran in a loop on the same
         machine, competing for CPU and for the database;
   \item a \emph{planned stop} of \StopMinutes{} minutes, to test recovery after a restart;
-  \item a \emph{fault-injection} run, during which each feed was forcibly disconnected at exponentially
-        distributed intervals (mean 2 minutes) and kept down for 1 to 20 seconds.
+  \item a \emph{fault-injection} run, planned for 45 minutes, during which each feed was forcibly disconnected
+        at exponentially distributed intervals (mean 2 minutes) and kept down for 1 to 20 seconds.
 \end{enumerate}
 The independent latency probe ran throughout. Two earlier attempts are worth mentioning because they shaped the
 setup: the first was interrupted when the laptop went to sleep, and the second failed because the university
@@ -22,7 +22,9 @@ port 443. \Cref{tab:runs} summarises the data collected and \cref{fig:throughput
 \begin{table}[ht]
 \centering
 \caption{Trades stored per run, by exchange time. Recovered trades were missed by the websocket and fetched
-from the venue's history.}
+from the venue's history. The \BaselineRecoveredTrades{} recovered trades of the baseline were published in its
+last seconds, after its feeds had closed, and were recovered with the restart gaps; the \TradesOutsideRuns{}
+trades published during the planned stop belong to neither run and complete the \TradesRows{} trades stored.}
 \label{tab:runs}
 \small
 \input{generated/table_runs.tex}
@@ -32,8 +34,8 @@ from the venue's history.}
   \centering
   \includegraphics[width=\textwidth]{figures/throughput.pdf}
   \caption{Trades received live per second, per minute and venue (logarithmic scale). Shaded: the
-  noisy-neighbour phase (red) and the fault-injection run (grey). The fault-injection run is interrupted by a
-  26-minute suspension of the host, discussed in \cref{sec:res-losses}.}
+  noisy-neighbour phase (red), the fault-injection run (grey) and the \SuspensionMinutes-minute suspension of
+  the host that interrupted it (hatched), discussed in \cref{sec:res-losses}.}
   \label{fig:throughput}
 \end{figure}
 
@@ -94,14 +96,16 @@ baseline, and half the median websocket ping round trip.}
 
 The medians are stable to within a few milliseconds for two hours (\cref{fig:latency-time}), but the tails are long: the 99th
 percentile is \LatBinancePninetynine\ms{} for Binance, \LatCoinbasePninetynine\ms{} for Coinbase and
-\LatKrakenPninetynine\ms{} for Kraken, three to four times the median. They occur in bursts of trading, when a
-venue publishes hundreds of messages within a few milliseconds.
+\LatKrakenPninetynine\ms{} for Kraken, three to four times the median. They coincide with bursts of activity:
+for Binance BTC-USDT, the seconds with the 1\% highest latencies carry a median of \BurstTopSecondTrades{}
+trades, \BurstRatio{} times as many as a typical second (\BurstTypicalSecondTrades).
 
 \paragraph{Where the delay comes from.} Binance's event time $E$ separates its internal delay from transport:
 the median of $E - T$ is \EminusTMedianMs\ms{} (maximum \EminusTMaxMs\ms), so Binance publishes trades almost as
 soon as they happen and the tail arises between publication and receipt. To locate it, the independent probe
 recorded the same quantity $t_{\mathrm{rx}} - E$ for BTC-USDT in a separate process (\cref{fig:probe}). The two
-agree closely: over the \ProbeQuietSeconds{} seconds of the quiet baseline, the pipeline's per-second median
+agree closely: over the \ProbeQuietSeconds{} seconds of the quiet baseline in which both received trades, the
+pipeline's per-second median
 exceeds the probe's by \ProbeQuietDiffMedianMs\ms{} in the median, and most spikes appear in both series, which
 places them upstream, in the network or in Binance's distribution layer. The tails differ, however: the
 pipeline's excess reaches \ProbeQuietDiffPninetynineMs\ms{} at the 99th percentile, and it saw
@@ -123,8 +127,10 @@ is that latency-critical streams belong on dedicated connections.
   \centering
   \includegraphics[width=\textwidth]{figures/probe.pdf}
   \caption{Control experiment. (a) Per-second median of $t_{\mathrm{rx}} - E$ for Binance BTC-USDT, measured by
-  the pipeline and by an independent minimal receiver on the same machine. (b) Distribution of the pipeline's
-  excess over the probe, per second, in the quiet baseline and during the noisy-neighbour phase.}
+  the pipeline (blue) and by an independent minimal receiver on the same machine (pink); shading as in
+  \cref{fig:throughput}.
+  (b) Distribution of the pipeline's excess over the probe, per second, in the quiet baseline and during the
+  noisy-neighbour phase.}
   \label{fig:probe}
 \end{figure}
 
@@ -137,11 +143,18 @@ trades in total, all recovered at start-up.
 During fault injection the pipeline was disconnected \ChaosDisconnects{} times, for a median of
 \ChaosDowntimeMedianS{} seconds; each disconnection produced a gap whose size grows with the time disconnected
 and with the venue's activity (\cref{fig:gaps}), and every gap was repaired. The most severe fault, however,
-was not injected: at \SuspensionStart{} the host was suspended for \SuspensionMinutes{} minutes. Nothing was
-logged during that interval although reconnections are retried at least every 30 seconds, so the process was
-not running. On resumption, the feeds failed to connect for a few seconds until the network was back, then
-reconnected and detected \SuspensionMissing{} missing trades, including a single gap of \LargestGap{} trades
-on \LargestGapWhere. All of them were recovered from the venues' histories within three minutes.
+was not injected: at \SuspensionStart{} the host was suspended. The pipeline and the independent probe received
+their last message in the same second, and the pipeline's clock monitor missed its next samples. The host woke
+for four seconds at 15:23 without network: all the pipeline's overdue timers fired at once, so two feeds were
+declared stale (the \ChaosOtherEnded{} sessions that \cref{tab:gaps} counts in addition to the injected
+disconnections), a scheduled fault closed the third, and reconnections failed. It was then suspended again until
+\SuspensionEnd. Nothing was logged in between although reconnections are retried at least every 30 seconds, so
+the process was not running. On resumption, the feeds failed to connect for a few seconds until the network was
+back, then reconnected and detected \SuspensionMissing{} missing trades, published during the
+\SuspensionMinutes{} minutes of the suspension, including a single gap of \LargestGap{} trades on
+\LargestGapWhere. All of them were recovered from the venues' histories within three minutes. A second
+suspension at \SecondSuspensionStart{} ended the run eight minutes before its planned end; fault injection was
+therefore active for only \ChaosActiveMinutes{} of the run's \ChaosMinutes{} minutes.
 
 Overall the pipeline detected \TotalMissing{} missing trades and recovered \TotalRecovered{}
 (\RecoveredPctText). No gap was ever detected inside a connection, as expected over TCP. The median time from
@@ -160,8 +173,8 @@ reconnections, triggered a rebuild from a snapshot; none of the \QuotesStored{} 
 \begin{figure}[ht]
   \centering
   \includegraphics[width=0.62\textwidth]{figures/gaps_downtime.pdf}
-  \caption{Fault-injection run: trades missed against the time disconnected, per venue. The rightmost points
-  are the 26-minute host suspension.}
+  \caption{Fault-injection run: trades missed against the time without data, per venue. The rightmost points
+  are the host suspension, counted from the moment the host stopped.}
   \label{fig:gaps}
 \end{figure}
 
@@ -174,7 +187,11 @@ for alerting; the database is the ledger.
 compares every stored trade with the venue's own history for the same id range, per run and instrument
 (\cref{tab:audit}). Out of \AuditReference{} trades in the venues' histories, \AuditMissing{} were missing from
 the database, \AuditUnexpected{} were in the database but not in the history, and \AuditMismatched{} differed
-in price, quantity, side or time; \AuditRecovered{} of the stored trades had been recovered by the backfill.
+in price, quantity, side or time. The audit is independent of the sequence checks, but not entirely of the
+backfill. For the \AuditLive{} audited trades received live, it compares two separate channels of the venue,
+the websocket and the REST history. The other \AuditRecovered{} had been recovered from that same history,
+mostly after the suspension; for those, the audit confirms that the right id ranges were fetched and stored
+intact, not that the history itself is correct.
 
 \begin{table}[ht]
 \centering

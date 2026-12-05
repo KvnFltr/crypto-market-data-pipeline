@@ -14,8 +14,9 @@ over websockets, stores them in **TimescaleDB**, and answers two questions with 
    reported with its uncertainty, compared with the speed-of-light bound, and checked against an independent
    probe that separates the pipeline's own delay from the network's.
 
-The report, [`report/report.pdf`](report/report.pdf), describes the design and a live 2.4-hour experiment
-with a planned restart, fault injection, a planned noisy-neighbour phase and an independent completeness audit.
+The technical report, *Measuring Completeness and Latency of Real-Time Crypto Market Data*
+([`report/report.pdf`](report/report.pdf)), describes the design and a live 2.4-hour experiment with a planned
+restart, fault injection, a planned noisy-neighbour phase and an independent completeness audit.
 
 ![Grafana dashboard](docs/img/grafana.png)
 
@@ -30,7 +31,7 @@ Measured from a laptop in Paris on a university Wi-Fi network, over 58 quiet min
 | Minimum (speed-of-light bound in fibre) | 111.9 ms (48.6) | 44.7 ms (30.9) | 8.9 ms |
 
 - **1,318,080 trades** stored. **391,457 trades missed** by the websockets (a planned restart, 12 injected
-  disconnections and an *unplanned* 26-minute suspension of the host, with a single gap of 120,213 Binance
+  disconnections and an *unplanned* 29-minute suspension of the host, with a single gap of 120,213 Binance
   trades) and **100% recovered** from the venues' histories. No gap inside a connection, no crossed quote.
 - **Independent audit** against the venues' own records: 1,216,302 trades, **0 missing,
   0 altered**.
@@ -39,7 +40,7 @@ Measured from a laptop in Paris on a university Wi-Fi network, over 58 quiet min
 - **Control experiment**: a minimal independent receiver sees the same latency to within 0.8 ms in the median
   and most of the same spikes, so they are upstream. A planned noisy-neighbour load did not affect the
   pipeline; its remaining tail excess is consistent with order book streams sharing the connection.
-- Receipt to database commit: 125 ms median (batching); 17 MB for 1.3 M trades after compression
+- Receipt to database commit: 125 ms median (batching); 18 MB for 1.3 M trades after compression
   (14 bytes per trade, ratio 20).
 
 ![Latency over time](docs/img/latency_time.png)
@@ -72,7 +73,7 @@ flowchart LR
 - **Recovery and effectively-once storage.** Gaps are repaired from the REST history (`historicalTrades` by id
   on Binance, backwards pagination on Coinbase, time-indexed search on Kraken). Writes go through `COPY` into
   a staging table and one deduplicating `INSERT ... SELECT`, so replays are harmless.
-- **Honest latency.** SNTP against two servers, offset taken from the minimum-delay samples with a `±δ/2` bound;
+- **Clock-corrected latency.** SNTP against two servers, offset taken from the minimum-delay samples with a `±δ/2` bound;
   Binance's event time splits venue-side and transport delay; event-loop lag is monitored; an independent probe
   provides a control.
 - **Robust connections.** Exponential backoff with full jitter, staleness detection for half-open sockets,

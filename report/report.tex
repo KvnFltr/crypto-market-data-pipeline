@@ -16,20 +16,25 @@
 \usepackage[numbers,sort&compress]{natbib}
 \usepackage[colorlinks=true,linkcolor=blue!50!black,citecolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
 \usepackage[capitalise,noabbrev]{cleveref}
-\hypersetup{pdftitle={A Real-Time Crypto Market Data Pipeline with Honest Latency and Loss Monitoring},
+\hypersetup{pdftitle={Measuring Completeness and Latency of Real-Time Crypto Market Data},
+  pdfsubject={Exact loss accounting, recovery and clock-corrected latency in a three-exchange pipeline},
   pdfauthor={Kevin Feltrin},
-  pdfkeywords={market data, websocket, TimescaleDB, latency, clock synchronisation, monitoring}}
+  pdfkeywords={market data, cryptocurrency exchanges, websocket, data completeness, latency measurement,
+    clock synchronisation, NTP, TimescaleDB, monitoring}}
 
 \input{generated/results.tex}
 
 \newcommand{\code}[1]{\texttt{#1}}
 \newcommand{\repo}{\url{https://github.com/KvnFltr/crypto-market-data-pipeline}}
 \newcommand{\ms}{\,ms}
+% DOI of the archived version of this report (Zenodo); empty until it is reserved.
+\newcommand{\reportdoi}{}
 
-\title{\textbf{A Real-Time Crypto Market Data Pipeline}\\[4pt]
-  \large with Honest Latency and Loss Monitoring}
+\title{\textbf{Measuring Completeness and Latency\\ of Real-Time Crypto Market Data}\\[6pt]
+  \large Exact loss accounting, recovery and clock-corrected latency in a three-exchange pipeline}
 \author{Kevin Feltrin}
-\date{November 2026}
+\date{Technical report, December 2026%
+  \ifx\reportdoi\empty\else\\[2pt]{\small DOI: \href{https://doi.org/\reportdoi}{\reportdoi}}\fi}
 
 \begin{document}
 \maketitle
@@ -52,10 +57,11 @@ from Paris is \LatBinancePfifty\ms{} for Binance (Tokyo), \LatCoinbasePfifty\ms{
 \LatKrakenPfifty\ms{} for Kraken. A control experiment with an independent receiver shows that the pipeline adds
 about a millisecond to the median and that most latency spikes originate upstream. Code, tests, dashboards and
 data are available at \repo.
-\end{abstract}
 
-\tableofcontents
-\bigskip
+\medskip
+\noindent\textbf{Keywords:} market data, cryptocurrency exchanges, data completeness, latency measurement,
+clock synchronisation, stream processing, monitoring.
+\end{abstract}
 
 % =====================================================================================================
 \section{Introduction}
@@ -66,7 +72,19 @@ last two seconds, is wrong in ways that do not show up until it loses money. The
 an estimate of latency that ignores the error of the local clock, or that averages away the tail, says little
 about the delay a strategy will actually experience \citep{tene2015}.
 
-This project builds a small pipeline that takes both seriously:
+Both properties matter more in crypto markets than their small size suggests. Latency is valuable in any
+electronic market because prices on related venues move together and stale quotes can be picked off
+\citep{budish2015,hasbrouck2013}; crypto trading is also fragmented across many exchanges, with persistent
+price differences between them \citep{makarov2020}, so research and trading systems commonly assemble their data
+from several venues' public feeds. Regulated markets set explicit standards for timeliness: in the European
+Union, firms using high-frequency trading techniques must keep their business clocks within 100 microseconds
+of UTC \citep{rts25}, an accuracy that NTP over the public internet \citep{rfc5905} does not reach and that
+requires PTP \citep{ieee1588} or GPS-disciplined clocks. On the data side, stream processing systems
+distinguish at-least-once delivery from exactly-once results, obtained with idempotent or transactional writes
+\citep{akidau2015,kleppmann2017}. This report applies these ideas with public feeds and commodity tools, and
+measures how well they hold.
+
+The pipeline described here takes both properties seriously:
 \begin{itemize}[nosep]
   \item it never drops data silently: every message carries a venue sequence number, so a loss is a measured
         quantity, and every lost trade is recovered from the venue's REST history;
@@ -134,7 +152,7 @@ is repaired like any other. Nothing is ever dropped to keep up. On Linux the loo
 \section{Venues and sequencing guarantees}\label{sec:venues}
 
 Exact loss accounting relies on what each venue guarantees about its message numbering
-(\cref{tab:venues}). All three number their trades with an integer that increases by exactly one per trade and
+(\cref{tab:venues}; \citealp{binance-ws,coinbase-ws,kraken-ws}). All three number their trades with an integer that increases by exactly one per trade and
 per instrument, and all three publish their trade history over REST, which makes every lost trade recoverable.
 
 \begin{table}[ht]
@@ -166,7 +184,7 @@ the exchange time of the last trade received before the gap.
 
 \subsection{Gap detection}
 
-A websocket runs over TCP, so within one connection the network cannot reorder or drop messages. Losses still
+A websocket \citep{rfc6455} runs over TCP, so within one connection the network cannot reorder or drop messages. Losses still
 happen: venues drop messages for slow consumers, and every message published while we are disconnected is
 lost. For each instrument the feed handler compares the trade id $s_n$ with the last one seen, $s_{n-1}$:
 \[
@@ -208,7 +226,7 @@ up instead of fetching a new one, which brought the time to a live book from abo
 The best bid and offer are stored whenever they change.
 
 % =====================================================================================================
-\section{Measuring latency honestly}\label{sec:latency}
+\section{Measuring latency}\label{sec:latency}
 
 \subsection{Definitions}
 
@@ -335,6 +353,10 @@ and smoke-tested.
 \section{Limitations}\label{sec:limitations}
 
 \begin{itemize}[nosep]
+  \item \emph{Scope of the experiment.} The results come from a single session of \TotalHours{} hours, from one
+        location, on two instruments per venue. Latency distributions depend on the time of day and on market
+        activity, and because of the host suspension the fault-injection run was active for only
+        \ChaosActiveMinutes{} minutes. The numbers illustrate the method; they do not characterise the venues.
   \item \emph{Clock assumptions.} The correction assumes the venues' clocks are synchronised to UTC; it removes
         our clock error, not theirs. One-way latencies remain uncertain by the NTP error bound.
   \item \emph{Measurement point.} Receipt is timestamped in user space after the TLS and websocket layers.
@@ -359,6 +381,11 @@ recoverable; an independent audit confirms the result. Latencies are corrected f
 physics, and separated from the pipeline's own delay by a control experiment. The same principles carry over to
 professional feeds, where sequence numbers, gap-fill services and hardware timestamps play the roles of the
 public APIs used here.
+
+\section*{Code and data availability}
+The source code, the tests, the monitoring configuration, the data exported from the experiment
+(\code{results/}) and the scripts that produce every figure, table and number of this report from those data
+are available at \repo{} under the MIT licence.
 
 \appendix
 \section{Reproducing the results}
