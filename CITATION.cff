@@ -1,0 +1,33 @@
+cff-version: 1.2.0
+message: "If you use this work, please cite the technical report below."
+title: "Crypto Market Data Pipeline"
+type: software
+authors:
+  - family-names: Feltrin
+    given-names: Kevin
+    orcid: "https://orcid.org/0009-0003-2603-4057"
+repository-code: "https://github.com/KvnFltr/crypto-market-data-pipeline"
+license: MIT
+version: 1.0.0
+date-released: "2026-12-05"
+keywords:
+  - market data
+  - cryptocurrency exchanges
+  - data completeness
+  - latency measurement
+  - clock synchronisation
+  - stream processing
+  - monitoring
+preferred-citation:
+  type: report
+  title: "Measuring Completeness and Latency of Real-Time Crypto Market Data"
+  authors:
+    - family-names: Feltrin
+      given-names: Kevin
+      orcid: "https://orcid.org/0009-0003-2603-4057"
+  doi: "10.5281/zenodo.24870612"
+  url: "https://doi.org/10.5281/zenodo.24870612"
+  publisher:
+    name: Zenodo
+  year: 2026
+  month: 12

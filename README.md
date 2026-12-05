@@ -3,6 +3,7 @@
 [![CI](https://github.com/KvnFltr/crypto-market-data-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/KvnFltr/crypto-market-data-pipeline/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-informational)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24870612.svg)](https://doi.org/10.5281/zenodo.24870612)
 
 A real-time market data pipeline that ingests trades and order books from **Binance, Coinbase and Kraken**
 over websockets, stores them in **TimescaleDB**, and answers two questions with numbers rather than hope:
@@ -15,8 +16,10 @@ over websockets, stores them in **TimescaleDB**, and answers two questions with 
    probe that separates the pipeline's own delay from the network's.
 
 The technical report, *Measuring Completeness and Latency of Real-Time Crypto Market Data*
-([`report/report.pdf`](report/report.pdf)), describes the design and a live 2.4-hour experiment with a planned
-restart, fault injection, a planned noisy-neighbour phase and an independent completeness audit.
+([`report/report.pdf`](report/report.pdf), archived on Zenodo with DOI
+[10.5281/zenodo.24870612](https://doi.org/10.5281/zenodo.24870612)), describes the design and a live
+2.4-hour experiment with a planned restart, fault injection, a planned noisy-neighbour phase and an
+independent completeness audit.
 
 ![Grafana dashboard](docs/img/grafana.png)
 
@@ -145,6 +148,26 @@ tools/               independent latency probe, dashboard generator
 analysis/            export, storage benchmark, figures
 report/              LaTeX report
 ```
+
+## Citation
+
+If you use this work, please cite the report:
+
+> Kevin Feltrin. *Measuring Completeness and Latency of Real-Time Crypto Market Data*. Technical report, Zenodo, 2026. https://doi.org/10.5281/zenodo.24870612
+
+```bibtex
+@techreport{feltrin2026marketdata,
+  author      = {Feltrin, Kevin},
+  title       = {Measuring Completeness and Latency of Real-Time Crypto Market Data},
+  type        = {Technical report},
+  institution = {Zenodo},
+  year        = {2026},
+  doi         = {10.5281/zenodo.24870612},
+  url         = {https://doi.org/10.5281/zenodo.24870612}
+}
+```
+
+Citation metadata is also available in [`CITATION.cff`](CITATION.cff).
 
 ## License
 
