@@ -16,6 +16,7 @@ import shutil
 import statistics as st
 import subprocess
 import sys
+import tomllib
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -40,7 +41,7 @@ NAMES = {"binance": "Binance", "coinbase": "Coinbase", "kraken": "Kraken"}
 COLOR = {"binance": "#2a78d6", "coinbase": "#eb6834", "kraken": "#1baf7a", "probe": "#e87ba4"}
 MARKER = {"binance": "o", "coinbase": "s", "kraken": "^"}
 INK, MUTED, GRID = "#0b0b0b", "#52514e", "#e4e3df"
-SHADE = {"noisy": "#f3d9d9", "chaos": "#efeeea"}
+SHADE = {"noisy": "#f3d9d9", "chaos": "#efeeea", "suspended": "#b8b6b0"}
 WINDOW_TITLES = {"baseline_quiet": "quiet baseline", "noisy": "noisy neighbour", "chaos": "fault injection"}
 FIBRE_BOUND_MS = {"binance": 48.6, "coinbase": 30.9}  # Paris-Tokyo, Paris-Ashburn at 2e5 km/s
 
@@ -158,9 +159,9 @@ def time_axis(ax: Any) -> None:
     ax.set_xlabel("time (UTC)")
 
 
-def shade(ax: Any, windows: dict[str, dict[str, Any]], legend: bool = False) -> None:
+def shade(ax: Any, d: Data, legend: bool = False) -> None:
     for name in ("noisy", "chaos"):
-        w = windows.get(name)
+        w = d.windows.get(name)
         if w:
             ax.axvspan(
                 w["start"],
@@ -170,6 +171,22 @@ def shade(ax: Any, windows: dict[str, dict[str, Any]], legend: bool = False) -> 
                 zorder=0,
                 label=("noisy neighbour" if name == "noisy" else "fault injection") if legend else None,
             )
+    end = max((r["end"] for r in d.runs.values()), default=None)
+    first = True
+    for a, b in d.suspensions:
+        if end is None or a >= end:
+            continue
+        ax.axvspan(
+            a,
+            min(b, end),
+            facecolor="none",
+            edgecolor=SHADE["suspended"],
+            hatch="////",
+            lw=0,
+            zorder=0,
+            label="host suspended" if legend and first else None,
+        )
+        first = False
 
 
 # --------------------------------------------------------------------------- data
@@ -208,6 +225,11 @@ class Data:
         self.bench = read("storage_benchmark.csv")
         audit = RES / "audit.json"
         self.audit: list[dict[str, Any]] = json.loads(audit.read_text()) if audit.exists() else []
+        spec = tomllib.loads((ROOT / "analysis" / "windows.toml").read_text(encoding="utf-8"))
+        self.suspensions = [(ts(x["start"]), ts(x["end"])) for x in spec.get("suspension", [])]
+
+    def suspension_at(self, when: datetime) -> tuple[datetime, datetime] | None:
+        return next(((a, b) for a, b in self.suspensions if a <= when <= b), None)
 
     def clock_offset_ms(self, window: str) -> tuple[float, float, float, float]:
         """Median, min and max of the per-minute clock offset over a window, and the median uncertainty."""
@@ -238,7 +260,7 @@ class Data:
 # --------------------------------------------------------------------------- figures and tables
 def throughput(d: Data, mac: Macros) -> None:
     fig, ax = plt.subplots(figsize=(TEXT_WIDTH, 2.4))
-    shade(ax, d.windows, legend=True)
+    shade(ax, d, legend=True)
 
     def full_minute(m: datetime) -> bool:  # entirely inside a run
         return any(r["start"] <= m and m + timedelta(minutes=1) <= r["end"] for r in d.runs.values())
@@ -269,6 +291,8 @@ def throughput(d: Data, mac: Macros) -> None:
     mac.add("TotalTradesText", thousands(total))
     mac.add("TotalLive", thousands(total - recovered))
     mac.add("TotalRecoveredTrades", thousands(recovered))
+    baseline_rec = sum(int(r["recovered"]) for r in d.counts if r["run"] == "baseline")
+    mac.add("BaselineRecoveredTrades", thousands(baseline_rec))
     b, c = d.runs.get("baseline"), d.runs.get("chaos")
     if b and c:
         mac.add("BaselineMinutes", f"{(b['end'] - b['start']).total_seconds() / 60:.0f}")
@@ -346,7 +370,7 @@ def latency(d: Data, mac: Macros) -> None:
 
     # per-minute p50 / p99 over the whole experiment
     fig, ax = plt.subplots(figsize=(TEXT_WIDTH, 2.6))
-    shade(ax, d.windows, legend=True)
+    shade(ax, d, legend=True)
     for v in VENUES:
         rows = [r for r in d.minutes if r["venue"] == v and int(r["n"]) >= 20]
         x = [ts(r["minute"]) for r in rows]
@@ -396,7 +420,7 @@ def latency(d: Data, mac: Macros) -> None:
 
 def clock(d: Data, mac: Macros) -> None:
     fig, ax = plt.subplots(figsize=(TEXT_WIDTH, 2.5))
-    shade(ax, d.windows)
+    shade(ax, d)
     styles = {"time.cloudflare.com": "#1baf7a", "time.google.com": "#2a78d6"}
     for ref, color in styles.items():
         rows = [s for s in d.clock if s["reference"] == ref]
@@ -475,7 +499,7 @@ def probe(d: Data, mac: Macros) -> None:
         return any(a.timestamp() <= s <= b.timestamp() for a, b in segs)
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(TEXT_WIDTH, 2.8), gridspec_kw={"width_ratios": [1.5, 1]})
-    shade(ax1, d.windows, legend=True)
+    shade(ax1, d)
     x = [datetime.fromtimestamp(s, UTC) for s in common]
     ax1.plot(
         *broken(x, [ctrl[s] for s in common], 30), color=COLOR["probe"], lw=0.6, label="independent probe"
@@ -486,11 +510,11 @@ def probe(d: Data, mac: Macros) -> None:
     ax1.set_yscale("log")
     ax1.set_ylabel("median $t_{rx} - E$ per second (ms)")
     time_axis(ax1)
-    ax1.set_title("(a) Binance BTC-USDT, same machine", loc="left")
-    ax1.legend(loc="upper right", fontsize=6.5)
+    ax1.set_title("(a) Binance BTC-USDT", loc="left")
+    # series identified by colour in the caption (pipeline blue, probe pink)
 
     groups = {
-        "quiet": [s for s in common if in_window(s, "baseline_quiet") or in_window(s, "chaos")],
+        "quiet": [s for s in common if in_window(s, "baseline_quiet")],
         "noisy": [s for s in common if in_window(s, "noisy")],
     }
     for name, color in (("quiet", "#2a78d6"), ("noisy", "#e34948")):
@@ -501,7 +525,7 @@ def probe(d: Data, mac: Macros) -> None:
                 diff,
                 1 - np.arange(len(diff)) / len(diff),
                 color=color,
-                label="host quiet" if name == "quiet" else "noisy neighbour",
+                label="quiet baseline" if name == "quiet" else "noisy neighbour",
             )
     ax2.set_xscale("symlog", linthresh=1)
     ax2.set_xlim(-3, 3000)
@@ -527,6 +551,16 @@ def probe(d: Data, mac: Macros) -> None:
         mac.add("ProbeMedianMs", f"{st.median(ctrl[s] for s in common):.1f}")
         mac.add("PipelineMedianMs", f"{st.median(pipe[s] for s in common):.1f}")
         mac.add("ProbeMaxMs", f"{max(float(r['max_ms']) for r in d.probe):.0f}")
+    # latency tails against activity: trades in the seconds with the highest latency, quiet baseline
+    quiet = [r for r in d.seconds if in_window(int(ts(r["second"]).timestamp()), "baseline_quiet")]
+    if len(quiet) >= 100:
+        by_lat = sorted(quiet, key=lambda r: float(r["recv_minus_e_max_ms"]))
+        top = by_lat[-max(1, len(by_lat) // 100) :]
+        typical = st.median(int(r["n"]) for r in quiet)
+        busy = st.median(int(r["n"]) for r in top)
+        mac.add("BurstTopSecondTrades", f"{busy:.0f}")
+        mac.add("BurstTypicalSecondTrades", f"{typical:.0f}")
+        mac.add("BurstRatio", f"{busy / typical:.0f}" if typical else "--")
     e_minus_t = [float(r["e_minus_t_p50_ms"]) for r in d.seconds]
     if e_minus_t:
         mac.add("EminusTMedianMs", f"{st.median(e_minus_t):.2f}")
@@ -543,7 +577,10 @@ def losses(d: Data, mac: Macros) -> None:
         if e["event"] == "disconnected":
             # failed reconnection attempts do not end a session: keep the time the session ended
             if e["reason"] != "connect_error" and e["venue"] not in last_down:
-                last_down[e["venue"]] = (ts(e["ts"]), e["reason"])
+                # a session that ended during a host suspension stopped receiving when the host stopped
+                t_end = ts(e["ts"])
+                susp = d.suspension_at(t_end)
+                last_down[e["venue"]] = (susp[0] if susp else t_end, e["reason"])
         elif e["venue"] in last_down:
             t, reason = last_down.pop(e["venue"])
             downtimes[(label, e["venue"])].append((t, (ts(e["ts"]) - t).total_seconds(), reason))
@@ -555,13 +592,19 @@ def losses(d: Data, mac: Macros) -> None:
     fig, ax = plt.subplots(figsize=(TEXT_WIDTH * 0.62, 2.7))
     for v in VENUES:
         pts = []
-        for t_down, dt, _reason in downtimes.get(("chaos", v), []):
+        sessions = downtimes.get(("chaos", v), [])
+        for i, (t_down, dt, _reason) in enumerate(sessions):
+            # the gaps of an outage are detected after the reconnection and before the next outage
+            t_up = t_down + timedelta(seconds=dt)
+            t_next = sessions[i + 1][0] if i + 1 < len(sessions) else t_up + timedelta(minutes=2)
             sizes = [
                 int(g["size"])
                 for g in trade_gaps
                 if g["venue"] == v
                 and g["after_reconnect"] == "True"
-                and 0 <= (ts(g["detected_at"]) - t_down).total_seconds() <= dt + 120
+                and t_up - timedelta(seconds=5)
+                <= ts(g["detected_at"])
+                <= min(t_next, t_up + timedelta(minutes=2))
             ]
             if sizes:
                 pts.append((dt, sum(sizes)))
@@ -576,7 +619,7 @@ def losses(d: Data, mac: Macros) -> None:
             )
     ax.set_xscale("log")
     ax.set_yscale("log")
-    ax.set(xlabel="time disconnected (s)", ylabel="trades missed (both symbols)")
+    ax.set(xlabel="time without data (s)", ylabel="trades missed (both symbols)")
     ax.text(
         0.97,
         0.06,
@@ -696,14 +739,34 @@ def losses(d: Data, mac: Macros) -> None:
         mac.add("LargestGapWhere", f"{NAMES[venue]} {symbol}")
     restart_missing = sum(int(g["size"]) for g in trade_gaps if g.get("cause") == "restart")
     mac.add("RestartMissing", thousands(restart_missing))
-    chaos = d.windows.get("chaos")
-    if chaos and len(chaos["segs"]) > 1:
-        (_a, b), (c, _d) = chaos["segs"][0], chaos["segs"][1]
-        mac.add("SuspensionMinutes", f"{(c - b).total_seconds() / 60:.0f}")
-        mac.add("SuspensionStart", b.strftime("%H:%M"))
-        resumed = [g for g in trade_gaps if b <= ts(g["detected_at"]) <= c + timedelta(minutes=2)]
-        mac.add("SuspensionMissing", thousands(sum(int(g["size"]) for g in resumed)))
-        mac.add("SuspensionRecovered", thousands(sum(int(g["recovered"]) for g in resumed)))
+    run_c = d.runs.get("chaos")
+    inside = [(a, b) for a, b in d.suspensions if run_c and run_c["start"] <= a < run_c["end"]]
+    if run_c and inside:
+        a, b = inside[0]
+        mac.add("SuspensionMinutes", f"{(b - a).total_seconds() / 60:.0f}")
+        mac.add("SuspensionStart", a.strftime("%H:%M"))
+        mac.add("SuspensionEnd", b.strftime("%H:%M"))
+        # the gaps revealed on resumption: the first gap of each instrument detected after it
+        resumed: dict[tuple[str, str], dict[str, str]] = {}
+        for g in sorted(trade_gaps, key=lambda g: ts(g["detected_at"])):
+            if ts(g["detected_at"]) >= b:
+                resumed.setdefault((g["venue"], g["symbol"]), g)
+        mac.add("SuspensionMissing", thousands(sum(int(g["size"]) for g in resumed.values())))
+        mac.add("SuspensionRecovered", thousands(sum(int(g["recovered"]) for g in resumed.values())))
+        down = sum((min(y, run_c["end"]) - x).total_seconds() for x, y in inside)
+        active = (run_c["end"] - run_c["start"]).total_seconds() - down
+        mac.add("ChaosActiveMinutes", f"{active / 60:.0f}")
+        if len(inside) > 1:
+            mac.add("SecondSuspensionStart", inside[1][0].strftime("%H:%M"))
+    if run_c:
+        ended_otherwise = sum(
+            1
+            for e in d.events
+            if e["run_id"] == run_c["run_id"]
+            and e["event"] == "disconnected"
+            and e["reason"] not in ("chaos", "connect_error")
+        )
+        mac.add("ChaosOtherEnded", str(ended_otherwise))
     failed = sum(1 for e in d.events if e["reason"] == "connect_error")
     mac.add("FailedAttempts", str(failed))
     crossed = sum(int(q["crossed"]) for q in d.quotes)
@@ -743,6 +806,7 @@ def audit(d: Data, mac: Macros) -> None:
     mac.add("AuditMismatched", thousands(sum(a["mismatched"] for a in d.audit)))
     mac.add("AuditUnexpected", thousands(sum(a["unexpected"] for a in d.audit)))
     mac.add("AuditRecovered", thousands(sum(a["stored_recovered"] for a in d.audit)))
+    mac.add("AuditLive", thousands(sum(a["stored_live"] for a in d.audit)))
 
 
 def internals(d: Data, mac: Macros) -> None:
@@ -783,8 +847,10 @@ def storage(d: Data, mac: Macros) -> None:
         t = next(r for r in d.storage if r["table"] == "trades")
         before, after = float(t["bytes_uncompressed"]), float(t["bytes_compressed"])
         mac.add("TradesRows", thousands(float(t["rows"])))
-        mac.add("TradesMBUncompressed", f"{before / 2**20:.0f}")
-        mac.add("TradesMBCompressed", f"{after / 2**20:.1f}")
+        mac.add("TradesMBUncompressed", f"{before / 1e6:.0f}")
+        mac.add("TradesMBCompressed", f"{after / 1e6:.1f}")
+        in_runs = sum(int(r["trades"]) for r in d.counts)
+        mac.add("TradesOutsideRuns", thousands(float(t["rows"]) - in_runs))
         mac.add("CompressionRatio", f"{before / after:.1f}")
         mac.add("BytesPerTradeCompressed", f"{after / float(t['rows']):.0f}")
     if d.bench:

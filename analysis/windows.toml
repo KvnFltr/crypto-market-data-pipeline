@@ -4,9 +4,15 @@
 # intervals. "noisy" is the planned noisy-neighbour phase: the test suite and a storage benchmark
 # ran in a loop on the same host, competing with the pipeline for CPU and for the database.
 # The quiet window also excludes 40 seconds during which a leftover script from an aborted
-# attempt ran one test pass (14:00:11-14:00:50). During the fault-injection run the host was
-# suspended from 15:23:53 to 15:48:51 (no log line, although reconnections are retried at
-# least every 30 s); that interval is excluded from the chaos window's latency statistics.
+# attempt ran one test pass (14:00:11-14:00:50).
+#
+# The host was suspended twice during the fault-injection run. Both the pipeline and the
+# independent probe received their last message at 15:19:30, and the pipeline's clock monitor
+# missed its next samples. The host woke for four seconds at 15:23:49 without network (all the
+# pipeline's overdue timers fired at once: two stale feeds, one scheduled fault, failed
+# reconnections) and was suspended again until 15:48:51. A second suspension began at 15:54:51
+# (the probe resumed at 16:05:01) and ended the run. The first suspension is excluded from the
+# chaos window's statistics.
 
 [[window]]
 name = "baseline"
@@ -27,4 +33,12 @@ end = "2026-11-24T14:48:56+00:00"
 [[window]]
 name = "chaos"
 run = "chaos"
-exclude = [["2026-11-24T15:23:45+00:00", "2026-11-24T15:49:15+00:00"]]
+exclude = [["2026-11-24T15:19:30+00:00", "2026-11-24T15:49:15+00:00"]]
+
+[[suspension]]
+start = "2026-11-24T15:19:30+00:00"
+end = "2026-11-24T15:48:51+00:00"
+
+[[suspension]]
+start = "2026-11-24T15:54:51+00:00"
+end = "2026-11-24T16:05:01+00:00"
